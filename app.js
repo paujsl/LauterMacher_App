@@ -15237,69 +15237,111 @@ if (document.readyState === "loading") {
     });
 })();
 
+
 /* =========================================================
-   ACCÈS ÉLÈVES — HORAIRES ET AUTORISATIONS PROFESSEUR
-   Supabase décide de l'accès.
+   ACCÈS ÉLÈVES — MODE RÉEL / MODE DÉMO
+   Connexion autorisée à toute heure.
+   Supabase décide des droits d'opération réels.
    ========================================================= */
 
 (() => {
     state.studentAccessAllowed = false;
+    state.studentLiveAccess = false;
+    state.studentDemoMode = true;
+    state.studentAccessLastCheck = 0;
 
-    /*
-     * La vérification se fait après le PIN :
-     * avant connexion, on ne peut pas vérifier
-     * l'autorisation exceptionnelle de cet élève.
-     */
+    // Tous les profils peuvent ouvrir l'écran PIN.
     studentMayOpenPin = () => true;
 
-    schoolOpenNow = () =>
-        isTeacher() ||
-        state.studentAccessAllowed === true;
+    // Ne jamais bloquer la connexion à cause des horaires.
+    schoolOpenNow = () => true;
 
-    const previousCheck = checkStudentTestAccess;
-
+    // Vérification du statut réel auprès de Supabase.
     checkStudentTestAccess = async () => {
         const person = state.currentPerson;
 
         if (!person) return false;
-        if (isTeacher()) return true;
 
-        state.studentAccessAllowed = false;
+        if (
+            person.person_type === "lehrer" ||
+            isBufdi(person)
+        ) {
+            state.studentAccessAllowed = true;
+            state.studentLiveAccess = true;
+            state.studentDemoMode = false;
+            return true;
+        }
 
         try {
-            const allowed = await previousCheck();
+            const { data, error } = await db.rpc(
+                "get_student_access_status"
+            );
 
+            if (error) throw error;
+
+            // Ne pas appliquer une réponse à une autre session.
             if (state.currentPerson?.id !== person.id) {
                 return false;
             }
 
-            state.studentAccessAllowed = allowed === true;
+            if (
+                typeof data?.live_access !== "boolean"
+            ) {
+                throw new Error(
+                    "Ungültiger Zugangsstatus."
+                );
+            }
 
-            return state.studentAccessAllowed;
+            state.studentLiveAccess = data.live_access;
+            state.studentDemoMode = !data.live_access;
+
+            // L'accès à l'application reste toujours autorisé.
+            state.studentAccessAllowed = true;
+
+            return true;
+
         } catch (error) {
             console.error(
-                "Zugangsprüfung fehlgeschlagen:",
+                "Live-Zugangsprüfung fehlgeschlagen:",
                 error
             );
 
-            state.studentAccessAllowed = false;
-            state.currentPerson = null;
-            state.selectedLoginPerson = null;
+            // En cas d'erreur, rester connecté en mode démo.
+            state.studentLiveAccess = false;
+            state.studentDemoMode = true;
+            state.studentAccessAllowed = true;
 
-            showSchoolClosed();
-
-            await db.auth.signOut();
-
-            return false;
+            return true;
         }
+    };
+
+    // Le contrôle périodique actualise le statut sans déconnecter.
+    enforceSchoolHoursForCurrentSession = async () => {
+        if (!state.currentPerson) return;
+
+        const now = Date.now();
+
+        if (
+            now - (state.studentAccessLastCheck || 0) < 30000
+        ) {
+            return;
+        }
+
+        state.studentAccessLastCheck = now;
+
+        await checkStudentTestAccess();
     };
 
     db.auth.onAuthStateChange(event => {
         if (event === "SIGNED_OUT") {
             state.studentAccessAllowed = false;
+            state.studentLiveAccess = false;
+            state.studentDemoMode = true;
+            state.studentAccessLastCheck = 0;
         }
     });
 })();
+
 /* =========================================================
    NOTIFICATIONS — NAVIGATION ET APERÇU COMPACT
    ========================================================= */
