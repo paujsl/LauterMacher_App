@@ -14660,3 +14660,11 @@ body.teacher-test-mode .teacher-test-toggle {
 [data-accept-student-sos] {
     min-height: 40px;
 }
+
+/* TESTUMGEBUNG bleibt für Bufdis verborgen. */
+body.bufdi-mode .teacher-test-toggle,
+body.bufdi-mode .teacher-test-group,
+body.bufdi-mode #homeDrinksTestBadge,
+body.bufdi-mode #homeBakeryTestBadge {
+    display: none !important;
+}
