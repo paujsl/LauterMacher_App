@@ -23454,3 +23454,59 @@ $("invoiceOcrWarning").textContent =
     };
 
 })();
+
+/* =========================================================
+   RÔLES DE GESTION — LEHRKRAFT + BUFDI
+   TESTUMGEBUNG reste exclusivement réservée au professeur.
+   ========================================================= */
+
+function isActualTeacher() {
+    return state.currentPerson?.person_type === "lehrer";
+}
+
+/* Pour les fonctions générales de gestion :
+   professeur OU Bufdi. */
+isTeacher = function () {
+    return (
+        isActualTeacher() ||
+        isBufdi(state.currentPerson)
+    );
+};
+
+/* TESTUMGEBUNG : professeur uniquement. */
+isTeacherTestMode = function () {
+    return isActualTeacher() && teacherTestMode;
+};
+
+/* Actualiser l'affichage selon le profil connecté. */
+const previousApplyRoleUIForBufdi = applyRoleUI;
+
+applyRoleUI = function (...args) {
+    previousApplyRoleUIForBufdi(...args);
+
+    document.body.classList.toggle(
+        "bufdi-mode",
+        isBufdi(state.currentPerson)
+    );
+};
+
+/* Bloquer aussi les clics sur TESTUMGEBUNG du Bufdi,
+   même si un bouton est encore présent dans le DOM. */
+document.addEventListener(
+    "click",
+    event => {
+        if (
+            isBufdi(state.currentPerson) &&
+            event.target.closest(".teacher-test-toggle")
+        ) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+
+            toast(
+                "Die Testumgebung ist nur für Lehrkräfte verfügbar.",
+                "error"
+            );
+        }
+    },
+    true
+);
