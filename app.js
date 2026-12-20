@@ -23184,3 +23184,273 @@ $("invoiceOcrWarning").textContent =
         subtree: true
     });
 })();
+/* =========================================================
+   SOS SCHÜLER — INTERFACE
+   ========================================================= */
+
+(() => {
+    let pendingSosId = null;
+    let sosBusy = false;
+
+    function isSosManager() {
+        return Boolean(
+            state.currentPerson &&
+            (
+                state.currentPerson.person_type === "lehrer" ||
+                isBufdi(state.currentPerson)
+            )
+        );
+    }
+
+    function ensureSosStatusBubble() {
+        const badge = $("homeRoleLabel");
+        if (!badge || !state.currentPerson) return;
+
+        let status = $("homeAccessModeLabel");
+
+        if (!status) {
+            status = document.createElement("span");
+            status.id = "homeAccessModeLabel";
+            status.style.marginLeft = "6px";
+            badge.appendChild(status);
+        }
+
+        const student =
+            state.currentPerson.person_type === "schüler";
+
+        status.hidden = !student;
+
+        if (student) {
+            status.textContent = pendingSosId
+                ? "· 🆘 SOS gesendet"
+                : state.studentLiveAccess
+                    ? "· 🟢 Live"
+                    : "· Demo";
+        }
+
+        let button = $("studentSosButton");
+
+        if (!student) {
+            button?.remove();
+            return;
+        }
+
+        if (!button) {
+            button = document.createElement("button");
+            button.id = "studentSosButton";
+            button.type = "button";
+            button.textContent = "🆘";
+            button.title = "Hilfe anfordern";
+            button.setAttribute(
+                "aria-label",
+                "Hilfe anfordern"
+            );
+
+            button.style.cssText = [
+                "border:0",
+                "background:transparent",
+                "color:inherit",
+                "font:inherit",
+                "cursor:pointer",
+                "padding:0 3px",
+                "margin-left:5px"
+            ].join(";");
+
+            button.addEventListener("click", sendStudentSos);
+
+            badge.appendChild(button);
+        }
+
+        button.disabled = sosBusy || Boolean(pendingSosId);
+        button.title = pendingSosId
+            ? "SOS wurde gesendet"
+            : "Hilfe anfordern";
+    }
+
+    async function refreshStudentSos() {
+        if (
+            state.currentPerson?.person_type !== "schüler"
+        ) {
+            pendingSosId = null;
+            ensureSosStatusBubble();
+            return;
+        }
+
+        const personId = state.currentPerson.id;
+
+        const { data, error } = await db
+            .from("student_sos_requests")
+            .select("id")
+            .eq("student_id", personId)
+            .eq("status", "pending")
+            .order("created_at", { ascending: false })
+            .limit(1);
+
+        if (error) {
+            console.error("SOS-Status:", error);
+            return;
+        }
+
+        if (state.currentPerson?.id !== personId) return;
+
+        pendingSosId = data?.[0]?.id || null;
+        ensureSosStatusBubble();
+    }
+
+    async function sendStudentSos() {
+        if (
+            sosBusy ||
+            pendingSosId ||
+            state.currentPerson?.person_type !== "schüler"
+        ) {
+            return;
+        }
+
+        sosBusy = true;
+        ensureSosStatusBubble();
+
+        try {
+            const { data, error } = await db.rpc(
+                "create_student_sos_request"
+            );
+
+            if (error) throw error;
+
+            pendingSosId = data;
+
+            toast(
+                "Deine Hilfsanfrage wurde an Lehrkraft und Bufdi gesendet.",
+                "success"
+            );
+
+        } catch (error) {
+            console.error("SOS:", error);
+
+            toast(
+                "SOS konnte nicht gesendet werden. Bitte erneut versuchen.",
+                "error"
+            );
+
+        } finally {
+            sosBusy = false;
+            ensureSosStatusBubble();
+        }
+    }
+
+    const previousApplyRoleUI = applyRoleUI;
+
+    applyRoleUI = (...args) => {
+        previousApplyRoleUI(...args);
+        ensureSosStatusBubble();
+    };
+
+    const previousAccessCheck = checkStudentTestAccess;
+
+    checkStudentTestAccess = async (...args) => {
+        const result = await previousAccessCheck(...args);
+
+        if (state.currentPerson?.person_type === "schüler") {
+            await refreshStudentSos();
+        } else {
+            ensureSosStatusBubble();
+        }
+
+        return result;
+    };
+
+    /* Bouton d'acceptation dans les notifications SOS */
+    const previousRenderNotificationsPage =
+        renderNotificationsPage;
+
+    renderNotificationsPage = (...args) => {
+        previousRenderNotificationsPage(...args);
+
+        if (!isSosManager()) return;
+
+        const cards = $$("#notificationsList .notification-card");
+
+        cards.forEach((card, index) => {
+            const notification = state.notifications[index];
+
+            if (
+                notification?.notification_type !== "student_sos" ||
+                !notification.link_data?.request_id ||
+                card.querySelector("[data-accept-student-sos]")
+            ) {
+                return;
+            }
+
+            const button = document.createElement("button");
+
+            button.type = "button";
+            button.className = "primary-action";
+            button.textContent = "Freischalten · 1 Stunde";
+            button.style.marginTop = "12px";
+            button.dataset.acceptStudentSos =
+                notification.link_data.request_id;
+
+            button.addEventListener("click", async event => {
+                event.preventDefault();
+                event.stopPropagation();
+
+                if (button.disabled) return;
+
+                button.disabled = true;
+                button.textContent = "Wird freigeschaltet …";
+
+                try {
+                    const { data, error } = await db.rpc(
+                        "accept_student_sos_request",
+                        {
+                            p_request_id:
+                                notification.link_data.request_id
+                        }
+                    );
+
+                    if (error) throw error;
+
+                    if (!data?.success) {
+                        throw new Error("Freischaltung fehlgeschlagen.");
+                    }
+
+                    await markNotificationRead(notification);
+                    await loadNotifications();
+
+                    toast(
+                        "Schüler wurde für eine Stunde freigeschaltet.",
+                        "success"
+                    );
+
+                    renderNotificationsPage();
+
+                } catch (error) {
+                    console.error("SOS-Freischaltung:", error);
+
+                    button.disabled = false;
+                    button.textContent = "Freischalten · 1 Stunde";
+
+                    toast(
+                        "Freischaltung nicht möglich. Möglicherweise wurde die Anfrage bereits angenommen.",
+                        "error"
+                    );
+
+                    await loadNotifications();
+
+                }
+            });
+
+            card.appendChild(button);
+        });
+    };
+
+    /* Demande en attente après connexion ou rechargement */
+    const previousInitialise = initialiseAuthenticatedApp;
+
+    initialiseAuthenticatedApp = async (...args) => {
+        const result = await previousInitialise(...args);
+        await refreshStudentSos();
+        ensureSosStatusBubble();
+        return result;
+    };
+
+})();
