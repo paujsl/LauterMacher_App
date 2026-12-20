@@ -14640,3 +14640,23 @@ body.teacher-test-mode .teacher-test-toggle {
 #bakeryOutputScreen .bakery-completed-summary::-webkit-details-marker {
     display: none !important;
 }
+#homeAccessModeLabel {
+    font-size: .72rem;
+    font-weight: 750;
+    white-space: nowrap;
+}
+
+#studentSosButton {
+    font-size: .85rem;
+    line-height: 1;
+    vertical-align: middle;
+}
+
+#studentSosButton:disabled {
+    opacity: .55;
+    cursor: default;
+}
+
+[data-accept-student-sos] {
+    min-height: 40px;
+}
